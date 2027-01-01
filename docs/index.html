@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Kaedra Music</title>
+  <meta name="description" content="Kaedra Music — Reklamsız, tablet ve mobil uyumlu kişisel müzik deneyimi." />
+  <meta name="theme-color" content="#121212" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Kaedra Music" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" href="./icons/favicon.png" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <!-- YouTube IFrame Player Host (NEVER display:none so browsers keep background audio alive) -->
+  <div id="yt-engine-wrap" aria-hidden="true">
+    <div id="yt-player"></div>
+  </div>
+
+  <div class="app-shell" id="app-shell">
+    <!-- Desktop / Landscape Tablet Sidebar -->
+    <aside class="sidebar" aria-label="Ana menü">
+      <div class="sidebar-card sidebar-nav-card">
+        <div class="brand-row" id="brand-home-btn" role="button" tabindex="0">
+          <img src="./icons/icon-192.png" alt="Kaedra Music" class="brand-logo" />
+          <span class="brand-name">Kaedra Music</span>
+        </div>
+        <button class="side-nav-btn active" data-nav="home" id="side-nav-home">
+          <svg class="nav-ic" viewBox="0 0 24 24"><path d="M12.5 3.247a1 1 0 0 0-1 0L4 7.577V20h4.5v-6a1 1 0 0 1 1-1h5a1 1 0 0 1 1 1v6H20V7.577l-7.5-4.33zm-2-1.732a3 3 0 0 1 3 0l7.5 4.33a2 2 0 0 1 1 1.732V21a1 1 0 0 1-1 1h-6.5a1 1 0 0 1-1-1v-6h-3v6a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7.577a2 2 0 0 1 1-1.732l7.5-4.33z"/></svg>
+          <span>Ana Sayfa</span>
+        </button>
+        <button class="side-nav-btn" data-nav="search" id="side-nav-search">
+          <svg class="nav-ic" viewBox="0 0 24 24"><path d="M10.533 1.279c-5.18 0-9.407 4.14-9.407 9.279s4.226 9.279 9.407 9.279c2.234 0 4.29-.77 5.907-2.058l4.353 4.353a1 1 0 1 0 1.414-1.414l-4.344-4.344a9.157 9.157 0 0 0 2.077-5.816c0-5.14-4.226-9.28-9.407-9.28zm-7.407 9.279c0-4.006 3.302-7.28 7.407-7.28s7.407 3.274 7.407 7.28-3.302 7.279-7.407 7.279-7.407-3.273-7.407-7.28z"/></svg>
+          <span>Ara</span>
+        </button>
+      </div>
+
+      <div class="sidebar-card sidebar-lib-card">
+        <div class="sidebar-lib-header">
+          <button class="lib-title-btn" data-nav="library" id="side-nav-library">
+            <svg class="nav-ic" viewBox="0 0 24 24"><path d="M3 22a1 1 0 0 1-1-1V3a1 1 0 0 1 2 0v18a1 1 0 0 1-1 1zM15.5 2.134A1 1 0 0 0 14 3v18a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V6.464a1 1 0 0 0-.5-.866l-6-3.464zM9 2a1 1 0 0 0-1 1v18a1 1 0 1 0 2 0V3a1 1 0 0 0-1-1z"/></svg>
+            <span>Kitaplığın</span>
+          </button>
+          <div class="lib-header-actions">
+            <button class="icon-circle-btn" id="side-add-song-btn" title="Şarkı Ekle" aria-label="Şarkı Ekle">
+              <svg viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+            </button>
+            <button class="icon-circle-btn" id="side-new-playlist-btn" title="Yeni Çalma Listesi" aria-label="Yeni Çalma Listesi">
+              <svg viewBox="0 0 24 24"><path d="M15.25 8a.75.75 0 0 1-.75.75H8.75v5.75a.75.75 0 0 1-1.5 0V8.75H1.5a.75.75 0 0 1 0-1.5h5.75V1.5a.75.75 0 0 1 1.5 0v5.75h5.75a.75.75 0 0 1 .75.75z" transform="translate(4 4)"/></svg>
+            </button>
+          </div>
+        </div>
+        <div class="sidebar-playlists" id="sidebar-playlists">
+          <!-- Populated dynamically -->
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Content Viewport -->
+    <main class="main-view" id="main-view">
+      <header class="topbar" id="topbar">
+        <div class="topbar-left">
+          <button class="topbar-nav-circle" id="btn-history-back" aria-label="Geri" title="Geri">
+            <svg viewBox="0 0 24 24"><path d="M15.957 2.793a1 1 0 0 1 0 1.414L8.164 12l7.793 7.793a1 1 0 1 1-1.414 1.414L5.336 12l9.207-9.207a1 1 0 0 1 1.414 0z"/></svg>
+          </button>
+          <div class="topbar-title" id="topbar-title">Kaedra Music</div>
+        </div>
+        <div class="topbar-right">
+          <button class="pill-badge sleep-pill hidden" id="topbar-sleep-pill" title="Uyku Zamanlayıcısı">
+            <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
+            <span id="topbar-sleep-text"></span>
+          </button>
+          <button class="topbar-action-btn" id="topbar-add-song-btn">
+            <svg viewBox="0 0 24 24"><path d="M11 11V5h2v6h6v2h-6v6h-2v-6H5v-2h6z"/></svg>
+            <span>Şarkı Ekle</span>
+          </button>
+          <button class="topbar-action-btn secondary" id="topbar-new-playlist-btn">
+            <span>+ Liste</span>
+          </button>
+        </div>
+      </header>
+
+      <div class="view-container" id="view-container">
+        <div class="loading-screen">
+          <div class="spinner"></div>
+          <p>Çalma listelerin yükleniyor...</p>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Mobile & Portrait Tablet Floating Mini Player -->
+  <div class="mini-player hidden" id="mini-player" role="region" aria-label="Mini Oynatıcı">
+    <div class="mini-player-main" id="mini-player-open">
+      <img src="./icons/icon-192.png" alt="" class="mini-cover" id="mini-cover" />
+      <div class="mini-meta">
+        <div class="mini-title" id="mini-title">Şarkı seçilmedi</div>
+        <div class="mini-artist" id="mini-artist">Kaedra Music</div>
+      </div>
+    </div>
+    <div class="mini-actions">
+      <button class="mini-icon-btn" id="mini-like-btn" aria-label="Beğen">
+        <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+      </button>
+      <button class="mini-icon-btn play" id="mini-play-btn" aria-label="Oynat / Duraklat">
+        <svg class="ic-play" viewBox="0 0 24 24"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+        <svg class="ic-pause hidden" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+      </button>
+    </div>
+    <div class="mini-progress-track">
+      <div class="mini-progress-fill" id="mini-progress-fill"></div>
+    </div>
+  </div>
+
+  <!-- Mobile & Portrait Tablet Bottom Navigation -->
+  <nav class="mobile-nav" aria-label="Alt menü">
+    <button class="mob-nav-btn active" data-nav="home" id="mob-nav-home">
+      <svg viewBox="0 0 24 24"><path d="M13.5 1.515a3 3 0 0 0-3 0L3 5.845a2 2 0 0 0-1 1.732V21a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-6h4v6a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V7.577a2 2 0 0 0-1-1.732l-7.5-4.33z"/></svg>
+      <span>Ana Sayfa</span>
+    </button>
+    <button class="mob-nav-btn" data-nav="search" id="mob-nav-search">
+      <svg viewBox="0 0 24 24"><path d="M10.533 1.279c-5.18 0-9.407 4.14-9.407 9.279s4.226 9.279 9.407 9.279c2.234 0 4.29-.77 5.907-2.058l4.353 4.353a1 1 0 1 0 1.414-1.414l-4.344-4.344a9.157 9.157 0 0 0 2.077-5.816c0-5.14-4.226-9.28-9.407-9.28zm-7.407 9.279c0-4.006 3.302-7.28 7.407-7.28s7.407 3.274 7.407 7.28-3.302 7.279-7.407 7.279-7.407-3.273-7.407-7.28z"/></svg>
+      <span>Ara</span>
+    </button>
+    <button class="mob-nav-btn" data-nav="library" id="mob-nav-library">
+      <svg viewBox="0 0 24 24"><path d="M3 22a1 1 0 0 1-1-1V3a1 1 0 0 1 2 0v18a1 1 0 0 1-1 1zM15.5 2.134A1 1 0 0 0 14 3v18a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V6.464a1 1 0 0 0-.5-.866l-6-3.464zM9 2a1 1 0 0 0-1 1v18a1 1 0 1 0 2 0V3a1 1 0 0 0-1-1z"/></svg>
+      <span>Kitaplığın</span>
+    </button>
+  </nav>
+
+  <!-- Desktop / Landscape Tablet Bottom Player Bar -->
+  <footer class="desktop-player" id="desktop-player" aria-label="Oynatma çubuğu">
+    <div class="dp-left">
+      <div class="dp-track-trigger" id="dp-open-nowplaying" role="button" tabindex="0" title="Şimdi Çalınıyor ekranını aç">
+        <img src="./icons/icon-192.png" alt="" class="dp-cover" id="dp-cover" />
+        <div class="dp-meta">
+          <div class="dp-title" id="dp-title">Bir şarkı seç</div>
+          <div class="dp-artist" id="dp-artist">Kaedra Music</div>
+        </div>
+      </div>
+      <button class="ctrl-icon-btn like-btn" id="dp-like-btn" aria-label="Beğen" title="Beğenilen Şarkılara Ekle">
+        <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+      </button>
+    </div>
+
+    <div class="dp-center">
+      <div class="dp-controls">
+        <button class="ctrl-icon-btn" id="dp-shuffle-btn" aria-label="Karışık Çal" title="Karışık Çal">
+          <svg viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
+        </button>
+        <button class="ctrl-icon-btn" id="dp-prev-btn" aria-label="Önceki" title="Önceki">
+          <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+        </button>
+        <button class="dp-play-circle" id="dp-play-btn" aria-label="Oynat / Duraklat" title="Oynat / Duraklat">
+          <svg class="ic-play" viewBox="0 0 24 24"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+          <svg class="ic-pause hidden" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+        </button>
+        <button class="ctrl-icon-btn" id="dp-next-btn" aria-label="Sonraki" title="Sonraki">
+          <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+        </button>
+        <button class="ctrl-icon-btn" id="dp-repeat-btn" aria-label="Tekrarla" title="Tekrarla">
+          <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
+          <span class="repeat-one-badge hidden">1</span>
+        </button>
+      </div>
+      <div class="dp-seek-row">
+        <span class="time-label" id="dp-time-cur">0:00</span>
+        <input type="range" class="spotify-slider" id="dp-seek" min="0" max="1000" value="0" aria-label="Şarkı konumu" />
+        <span class="time-label" id="dp-time-dur">0:00</span>
+      </div>
+    </div>
+
+    <div class="dp-right">
+      <button class="ctrl-icon-btn" id="dp-queue-btn" aria-label="Sıradaki" title="Sıradaki Şarkılar">
+        <svg viewBox="0 0 24 24"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/></svg>
+      </button>
+      <button class="ctrl-icon-btn" id="dp-sleep-btn" aria-label="Uyku Zamanlayıcısı" title="Uyku Zamanlayıcısı">
+        <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
+      </button>
+      <div class="volume-group">
+        <button class="ctrl-icon-btn" id="dp-mute-btn" aria-label="Sesi kapat" title="Ses">
+          <svg viewBox="0 0 24 24"><path d="M3 9v6h4l5 5V4L7 9H3zm13.5 3c0-1.77-1.02-3.29-2.5-4.03v8.05c1.48-.73 2.5-2.25 2.5-4.02zM14 3.23v2.06c2.89.86 5 3.54 5 6.71s-2.11 5.85-5 6.71v2.06c4.01-.91 7-4.49 7-8.77s-2.99-7.86-7-8.77z"/></svg>
+        </button>
+        <input type="range" class="spotify-slider volume-slider" id="dp-volume" min="0" max="100" value="100" aria-label="Ses düzeyi" />
+      </div>
+      <button class="ctrl-icon-btn" id="dp-expand-btn" aria-label="Tam Ekran Oynatıcı" title="Şimdi Çalınıyor">
+        <svg viewBox="0 0 24 24"><path d="M7 14H5v5h5v-2H7v-3zm-2-4h2V7h3V5H5v5zm12 7h-3v2h5v-5h-2v3zM14 5v2h3v3h2V5h-5z"/></svg>
+      </button>
+    </div>
+  </footer>
+
+  <!-- Full-Screen "Şimdi Çalınıyor" Sheet -->
+  <div class="now-playing-sheet" id="now-playing-sheet" aria-hidden="true">
+    <div class="np-backdrop" id="np-backdrop"></div>
+    <div class="np-inner">
+      <div class="np-header">
+        <button class="np-header-btn" id="np-close-btn" aria-label="Küçült">
+          <svg viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6 1.41-1.41z"/></svg>
+        </button>
+        <div class="np-context">
+          <span class="np-context-label">ÇALMA LİSTESİNDEN ÇALINIYOR</span>
+          <span class="np-context-name" id="np-context-name">Kaedra</span>
+        </div>
+        <button class="np-header-btn" id="np-options-btn" aria-label="Seçenekler">
+          <svg viewBox="0 0 24 24"><path d="M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zm0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2zm0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2z"/></svg>
+        </button>
+      </div>
+
+      <div class="np-art-stage">
+        <div class="np-art-frame" id="np-art-frame">
+          <img src="./icons/icon-512.png" alt="" class="np-art" id="np-art" />
+        </div>
+      </div>
+
+      <div class="np-bottom">
+        <div class="np-track-row">
+          <div class="np-track-info">
+            <h2 class="np-title" id="np-title">Bir şarkı seç</h2>
+            <p class="np-artist" id="np-artist">Kaedra Music</p>
+          </div>
+          <button class="np-like-btn" id="np-like-btn" aria-label="Beğen">
+            <svg viewBox="0 0 24 24"><path d="M12 21.35l-1.45-1.32C5.4 15.36 2 12.28 2 8.5 2 5.42 4.42 3 7.5 3c1.74 0 3.41.81 4.5 2.09C13.09 3.81 14.76 3 16.5 3 19.58 3 22 5.42 22 8.5c0 3.78-3.4 6.86-8.55 11.54L12 21.35z"/></svg>
+          </button>
+        </div>
+
+        <div class="np-seek-wrap">
+          <input type="range" class="spotify-slider np-slider" id="np-seek" min="0" max="1000" value="0" aria-label="Şarkı konumu" />
+          <div class="np-time-row">
+            <span id="np-time-cur">0:00</span>
+            <span id="np-time-dur">0:00</span>
+          </div>
+        </div>
+
+        <div class="np-controls">
+          <button class="ctrl-icon-btn np-ctrl-sm" id="np-shuffle-btn" aria-label="Karışık Çal">
+            <svg viewBox="0 0 24 24"><path d="M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"/></svg>
+          </button>
+          <button class="ctrl-icon-btn np-ctrl-md" id="np-prev-btn" aria-label="Önceki">
+            <svg viewBox="0 0 24 24"><path d="M6 6h2v12H6zm3.5 6l8.5 6V6z"/></svg>
+          </button>
+          <button class="np-play-circle" id="np-play-btn" aria-label="Oynat / Duraklat">
+            <svg class="ic-play" viewBox="0 0 24 24"><path d="M8 5.14v14l11-7-11-7z"/></svg>
+            <svg class="ic-pause hidden" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></svg>
+          </button>
+          <button class="ctrl-icon-btn np-ctrl-md" id="np-next-btn" aria-label="Sonraki">
+            <svg viewBox="0 0 24 24"><path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"/></svg>
+          </button>
+          <button class="ctrl-icon-btn np-ctrl-sm" id="np-repeat-btn" aria-label="Tekrarla">
+            <svg viewBox="0 0 24 24"><path d="M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"/></svg>
+            <span class="repeat-one-badge hidden">1</span>
+          </button>
+        </div>
+
+        <div class="np-footer-tools">
+          <button class="np-tool-btn" id="np-sleep-btn">
+            <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"/></svg>
+            <span id="np-sleep-label">Uyku Zamanlayıcısı</span>
+          </button>
+          <button class="np-tool-btn" id="np-source-btn" title="Ana ve yedek YouTube kaynağı arasında geçiş yap">
+            <svg viewBox="0 0 24 24"><path d="M12 4V1L8 5l4 4V6c3.31 0 6 2.69 6 6 0 1.01-.25 1.97-.7 2.8l1.46 1.46A7.93 7.93 0 0 0 20 12c0-4.42-3.58-8-8-8zm0 14c-3.31 0-6-2.69-6-6 0-1.01.25-1.97.7-2.8L5.24 7.74A7.93 7.93 0 0 0 4 12c0 4.42 3.58 8 8 8v3l4-4-4-4v3z"/></svg>
+            <span id="np-source-label">Ana Kaynak</span>
+          </button>
+          <button class="np-tool-btn" id="np-queue-btn">
+            <svg viewBox="0 0 24 24"><path d="M15 6H3v2h12V6zm0 4H3v2h12v-2zM3 16h8v-2H3v2zM17 6v8.18c-.31-.11-.65-.18-1-.18-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3V8h3V6h-5z"/></svg>
+            <span>Sıradaki</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal Backdrop -->
+  <div class="modal-backdrop hidden" id="modal-backdrop">
+    <!-- Add Song Modal -->
+    <div class="modal-card hidden" id="modal-add-song" role="dialog" aria-modal="true" aria-labelledby="add-song-heading">
+      <div class="modal-header">
+        <h3 id="add-song-heading">Şarkı Ekle (YouTube)</h3>
+        <button class="modal-close-btn" data-close-modal aria-label="Kapat">✕</button>
+      </div>
+      <form id="form-add-song" class="modal-form">
+        <div class="form-group">
+          <label for="input-yt-url">YouTube Linki veya Video ID</label>
+          <input type="text" id="input-yt-url" placeholder="https://www.youtube.com/watch?v=... veya youtu.be/..." required autocomplete="off" />
+          <small class="form-hint" id="yt-fetch-status">Linki yapıştırdığında şarkı adı ve kapağı otomatik çekilir.</small>
+        </div>
+        <div class="yt-preview-box hidden" id="yt-preview-box">
+          <img id="yt-preview-img" src="" alt="" />
+          <div>
+            <div id="yt-preview-title"></div>
+            <div id="yt-preview-channel"></div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label for="input-song-title">Şarkı Adı</label>
+          <input type="text" id="input-song-title" placeholder="Örn: Pus" required />
+        </div>
+        <div class="form-group">
+          <label for="input-song-artist">Sanatçı</label>
+          <input type="text" id="input-song-artist" placeholder="Örn: Sufle" required />
+        </div>
+        <div class="form-group">
+          <label for="input-song-playlist">Eklenecek Çalma Listesi</label>
+          <select id="input-song-playlist"></select>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost" data-close-modal>Vazgeç</button>
+          <button type="submit" class="btn-green">Listeye Ekle</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Create Playlist Modal -->
+    <div class="modal-card hidden" id="modal-create-playlist" role="dialog" aria-modal="true" aria-labelledby="create-pl-heading">
+      <div class="modal-header">
+        <h3 id="create-pl-heading">Yeni Çalma Listesi</h3>
+        <button class="modal-close-btn" data-close-modal aria-label="Kapat">✕</button>
+      </div>
+      <form id="form-create-playlist" class="modal-form">
+        <div class="form-group">
+          <label for="input-pl-name">Çalma Listesi Adı</label>
+          <input type="text" id="input-pl-name" placeholder="Örn: Gece Sürüşü" required maxlength="60" />
+        </div>
+        <div class="form-group">
+          <label for="input-pl-desc">Açıklama (isteğe bağlı)</label>
+          <input type="text" id="input-pl-desc" placeholder="Kısa bir not..." maxlength="120" />
+        </div>
+        <div class="form-group">
+          <label>Kapak Rengi</label>
+          <div class="color-swatches" id="pl-color-swatches">
+            <button type="button" class="swatch active" data-color="linear-gradient(135deg,#1DB954,#0d4d25)" style="background:linear-gradient(135deg,#1DB954,#0d4d25)"></button>
+            <button type="button" class="swatch" data-color="linear-gradient(135deg,#1e3264,#0c152e)" style="background:linear-gradient(135deg,#1e3264,#0c152e)"></button>
+            <button type="button" class="swatch" data-color="linear-gradient(135deg,#b02897,#3e0c36)" style="background:linear-gradient(135deg,#b02897,#3e0c36)"></button>
+            <button type="button" class="swatch" data-color="linear-gradient(135deg,#e13300,#521300)" style="background:linear-gradient(135deg,#e13300,#521300)"></button>
+            <button type="button" class="swatch" data-color="linear-gradient(135deg,#0d72ea,#062a5c)" style="background:linear-gradient(135deg,#0d72ea,#062a5c)"></button>
+            <button type="button" class="swatch" data-color="linear-gradient(135deg,#b49bc8,#452759)" style="background:linear-gradient(135deg,#b49bc8,#452759)"></button>
+          </div>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost" data-close-modal>Vazgeç</button>
+          <button type="submit" class="btn-green">Oluştur</button>
+        </div>
+      </form>
+    </div>
+
+    <!-- Sleep Timer Modal -->
+    <div class="modal-card hidden" id="modal-sleep-timer" role="dialog" aria-modal="true" aria-labelledby="sleep-heading">
+      <div class="modal-header">
+        <h3 id="sleep-heading">Uyku Zamanlayıcısı</h3>
+        <button class="modal-close-btn" data-close-modal aria-label="Kapat">✕</button>
+      </div>
+      <div class="sheet-list" id="sleep-timer-options">
+        <button class="sheet-item" data-sleep="5">5 dakika</button>
+        <button class="sheet-item" data-sleep="15">15 dakika</button>
+        <button class="sheet-item" data-sleep="30">30 dakika</button>
+        <button class="sheet-item" data-sleep="45">45 dakika</button>
+        <button class="sheet-item" data-sleep="60">1 saat</button>
+        <button class="sheet-item" data-sleep="track_end">Şarkı bitince durdur</button>
+        <button class="sheet-item danger" data-sleep="0">Zamanlayıcıyı kapat</button>
+      </div>
+    </div>
+
+    <!-- Track Options / Add to Playlist Modal -->
+    <div class="modal-card hidden" id="modal-track-menu" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <div class="track-menu-header" id="track-menu-header"></div>
+        <button class="modal-close-btn" data-close-modal aria-label="Kapat">✕</button>
+      </div>
+      <div class="sheet-list" id="track-menu-options"></div>
+    </div>
+
+    <!-- Queue Modal -->
+    <div class="modal-card modal-tall hidden" id="modal-queue" role="dialog" aria-modal="true" aria-labelledby="queue-heading">
+      <div class="modal-header">
+        <h3 id="queue-heading">Sıradaki Şarkılar</h3>
+        <button class="modal-close-btn" data-close-modal aria-label="Kapat">✕</button>
+      </div>
+      <div class="queue-body" id="queue-body"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <!-- Official YouTube IFrame Player API -->
+  <script src="https://www.youtube.com/iframe_api" async></script>
+  <script src="./app.js"></script>
+</body>
+</html>
