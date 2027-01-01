@@ -1,10 +1,10 @@
-const CACHE_NAME = 'kaedra-music-v1';
+const CACHE_NAME = 'kaedra-music-v2';
 const APP_SHELL = [
   './',
   './index.html',
-  './style.css',
-  './app.js',
-  './manifest.json',
+  './style.css?v=2',
+  './app.js?v=2',
+  './manifest.json?v=2',
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/favicon.png'

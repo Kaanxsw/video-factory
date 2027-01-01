@@ -12,6 +12,7 @@
 
   const LIKED_PLAYLIST_ID = '__liked__';
   const DEFAULT_COVER = './icons/icon-512.png';
+  const YT_WINDOW_MAX = 100;
 
   const HERO_TINTS = [
     '#1f4e35',
@@ -58,10 +59,20 @@
     // Sleep Timer
     sleepMode: null, // null | 'time' | 'track_end'
     sleepEndTime: 0,
+    sleepStopPending: false,
 
-    // YouTube Player
+    // YouTube Player (Playlist Queue Mode)
     ytPlayer: null,
     ytReady: false,
+    ytLoaded: false,
+    ytWindow: [], // Array<{ queueIndex, track, videoId, useBackup }>
+    ytWindowIndex: -1,
+    ytWindowShuffled: false,
+    ytNativeShuffle: false,
+    backupOverrideIds: new Set(),
+    expectedVideoId: null,
+    expectedUntil: 0,
+    isRecentering: false,
     pendingPlay: null,
     stuckTimer: null,
 
@@ -291,7 +302,63 @@
     });
   }
 
-  /* ==================== YOUTUBE AUDIO ENGINE ==================== */
+  /* ==================== YOUTUBE AUDIO ENGINE (PLAYLIST QUEUE MODE) ==================== */
+  function resolveVideoForTrack(track) {
+    if (!track) return { videoId: '', useBackup: false };
+    const hasDistinctBackup = Boolean(track.backupYoutubeId && track.backupYoutubeId !== track.youtubeId);
+    const useBackup = hasDistinctBackup && state.backupOverrideIds.has(track.id);
+    const videoId = useBackup
+      ? track.backupYoutubeId
+      : (track.youtubeId || track.backupYoutubeId || '');
+    return { videoId, useBackup };
+  }
+
+  /**
+   * Builds a sliding window of up to YT_WINDOW_MAX (100) tracks centered around
+   * centerQueueIndex, wrapping around the start/end of state.queue so Previous
+   * and Next are ALWAYS populated even on the very first or last song.
+   */
+  function buildYouTubeWindow(centerQueueIndex) {
+    const N = state.queue.length;
+    if (N === 0) return { items: [], startIndex: 0 };
+
+    const safeCenter = ((centerQueueIndex % N) + N) % N;
+    const makeEntry = (qIdx) => {
+      const track = state.queue[qIdx];
+      const { videoId, useBackup } = resolveVideoForTrack(track);
+      return { queueIndex: qIdx, track, videoId, useBackup };
+    };
+
+    if (N === 1) {
+      const single = makeEntry(0);
+      return { items: single.videoId ? [single] : [], startIndex: 0 };
+    }
+
+    if (N === 2) {
+      // Place center track in the middle so both Prev and Next exist in YouTube playlist
+      const other = (safeCenter + 1) % 2;
+      const items = [makeEntry(other), makeEntry(safeCenter), makeEntry(other)].filter((x) => x.videoId);
+      const startIndex = items.length === 3 ? 1 : 0;
+      return { items, startIndex };
+    }
+
+    const winSize = Math.min(N, YT_WINDOW_MAX);
+    const before = Math.floor((winSize - 1) / 2); // 49 for 100-item window
+    const after = winSize - 1 - before;           // 50 for 100-item window
+    const items = [];
+    let startIndex = 0;
+
+    for (let offset = -before; offset <= after; offset++) {
+      const qIdx = ((safeCenter + offset) % N + N) % N;
+      const entry = makeEntry(qIdx);
+      if (!entry.videoId) continue;
+      if (offset === 0) startIndex = items.length;
+      items.push(entry);
+    }
+
+    return { items, startIndex };
+  }
+
   function initYTPlayer() {
     if (state.ytPlayer || !window.YT || !window.YT.Player) return;
     const origin = window.location.origin && window.location.origin.startsWith('http')
@@ -321,7 +388,7 @@
           if (state.pendingPlay) {
             const p = state.pendingPlay;
             state.pendingPlay = null;
-            loadTrackIntoYouTube(p.track, p.useBackup);
+            loadQueueWindow(p.queueIndex, p.startSeconds, p.autoplay);
           }
         },
         onStateChange: onYTStateChange,
@@ -347,11 +414,12 @@
       if (!state.currentTrack || state.currentTrack.id !== trackSnapshot.id) return;
       if (!state.ytPlayer || typeof state.ytPlayer.getPlayerState !== 'function') return;
       const ytState = state.ytPlayer.getPlayerState();
-      // If still unstarted (-1) or cued (5) after 12s, attempt failover
+      // If still unstarted (-1) or cued (5) after 12s, attempt backup failover
       if (ytState === -1 || ytState === 5) {
         if (!wasBackup && trackSnapshot.backupYoutubeId && trackSnapshot.backupYoutubeId !== trackSnapshot.youtubeId) {
+          state.backupOverrideIds.add(trackSnapshot.id);
           showToast('Yedek kaynağa geçiliyor...');
-          loadTrackIntoYouTube(trackSnapshot, true);
+          loadQueueWindow(state.queueIndex, 0, true);
         } else {
           handleTrackUnplayable();
         }
@@ -359,30 +427,178 @@
     }, 12000);
   }
 
-  function loadTrackIntoYouTube(track, useBackup = false) {
-    state.usingBackup = useBackup;
-    updateSourceIndicator();
-
-    const videoId = useBackup && track.backupYoutubeId ? track.backupYoutubeId : track.youtubeId;
-    if (!videoId) {
+  function loadQueueWindow(centerQueueIndex, startSeconds = 0, autoplay = true) {
+    const { items, startIndex } = buildYouTubeWindow(centerQueueIndex);
+    if (!items.length) {
       handleTrackUnplayable();
       return;
     }
 
-    if (!state.ytReady || !state.ytPlayer || typeof state.ytPlayer.loadVideoById !== 'function') {
-      state.pendingPlay = { track, useBackup };
+    state.ytWindow = items;
+    state.ytWindowIndex = startIndex;
+    state.ytWindowShuffled = state.shuffle;
+    state.ytNativeShuffle = false;
+
+    const activeEntry = items[startIndex];
+    state.usingBackup = activeEntry.useBackup;
+    updateSourceIndicator();
+
+    if (!state.ytReady || !state.ytPlayer || typeof state.ytPlayer.loadPlaylist !== 'function') {
+      state.pendingPlay = { queueIndex: centerQueueIndex, startSeconds, autoplay };
       initYTPlayer();
       return;
     }
 
     clearStuckWatchdog();
+    state.ytLoaded = true;
+    state.expectedVideoId = activeEntry.videoId;
+    state.expectedUntil = Date.now() + 2600;
+
+    const videoIds = items.map((it) => it.videoId);
+    const safeStartSec = Number.isFinite(startSeconds) && startSeconds > 0 ? Math.floor(startSeconds) : 0;
+
     try {
-      state.ytPlayer.loadVideoById({ videoId, startSeconds: 0 });
-      state.ytPlayer.setVolume(state.muted ? 0 : state.volume);
-      startStuckWatchdog(track, useBackup);
+      if (autoplay) {
+        state.ytPlayer.loadPlaylist(videoIds, startIndex, safeStartSec);
+        state.ytPlayer.setVolume(state.muted ? 0 : state.volume);
+        startStuckWatchdog(activeEntry.track, activeEntry.useBackup);
+      } else if (typeof state.ytPlayer.cuePlaylist === 'function') {
+        state.ytPlayer.cuePlaylist(videoIds, startIndex, safeStartSec);
+      }
+      if (typeof state.ytPlayer.setLoop === 'function') state.ytPlayer.setLoop(true);
+      if (typeof state.ytPlayer.setShuffle === 'function') state.ytPlayer.setShuffle(false);
     } catch (err) {
-      console.error('YouTube loadVideoById hatası:', err);
+      console.error('YouTube loadPlaylist hatası:', err);
       onYTError({ data: 150 });
+    }
+  }
+
+  /**
+   * Reads player.getVideoData().video_id & getPlaylistIndex() to keep the app UI,
+   * active track highlight, cover, duration, and Media Session in sync whenever
+   * the user presses Next/Prev from the OS/Brave notification panel or a track
+   * auto-advances while the screen is locked.
+   */
+  function syncTrackFromYouTubePlayer(ytStateCode = null) {
+    if (!state.ytPlayer || !state.ytLoaded) return;
+
+    let ytVid = '';
+    let ytIdx = -1;
+    try {
+      ytVid = state.ytPlayer.getVideoData?.()?.video_id || '';
+      ytIdx = typeof state.ytPlayer.getPlaylistIndex === 'function'
+        ? state.ytPlayer.getPlaylistIndex()
+        : -1;
+    } catch {
+      return;
+    }
+    if (!ytVid) return;
+
+    const YTState = window.YT?.PlayerState;
+    // Ignore stale transitional video_id briefly while a manual loadPlaylist/next/prev switches
+    if (state.expectedVideoId) {
+      if (ytVid === state.expectedVideoId) {
+        state.expectedVideoId = null;
+        state.expectedUntil = 0;
+      } else if (Date.now() < state.expectedUntil && ytStateCode !== YTState?.PLAYING) {
+        return;
+      } else {
+        state.expectedVideoId = null;
+        state.expectedUntil = 0;
+      }
+    }
+
+    // Resolve matched track from ytWindow (exact index first, then nearest videoId match)
+    let matchedWinIdx = -1;
+    let matchedEntry = null;
+
+    if (
+      !state.ytNativeShuffle &&
+      Number.isInteger(ytIdx) &&
+      ytIdx >= 0 &&
+      ytIdx < state.ytWindow.length &&
+      state.ytWindow[ytIdx].videoId === ytVid
+    ) {
+      matchedWinIdx = ytIdx;
+      matchedEntry = state.ytWindow[ytIdx];
+    } else {
+      // Find closest matching entry in ytWindow (also works when ytNativeShuffle reorders indices)
+      let bestDist = Infinity;
+      for (let i = 0; i < state.ytWindow.length; i++) {
+        const item = state.ytWindow[i];
+        if (item.videoId === ytVid || item.track.youtubeId === ytVid || item.track.backupYoutubeId === ytVid) {
+          const dist = Math.abs(i - Math.max(0, state.ytWindowIndex));
+          if (dist < bestDist) {
+            bestDist = dist;
+            matchedWinIdx = i;
+            matchedEntry = item;
+          }
+        }
+      }
+    }
+
+    let matchedTrack = matchedEntry?.track || null;
+    let matchedQueueIdx = matchedEntry ? matchedEntry.queueIndex : -1;
+    let matchedUseBackup = matchedEntry ? matchedEntry.useBackup : false;
+
+    // Fallback search across full queue or entire library if not in current window
+    if (!matchedTrack) {
+      const qIdx = state.queue.findIndex((t) => t.youtubeId === ytVid || t.backupYoutubeId === ytVid);
+      if (qIdx >= 0) {
+        matchedQueueIdx = qIdx;
+        matchedTrack = state.queue[qIdx];
+        matchedUseBackup = matchedTrack.backupYoutubeId === ytVid && matchedTrack.youtubeId !== ytVid;
+      } else {
+        for (const t of state.trackById.values()) {
+          if (t.youtubeId === ytVid || t.backupYoutubeId === ytVid) {
+            matchedTrack = t;
+            matchedUseBackup = t.backupYoutubeId === ytVid && t.youtubeId !== ytVid;
+            break;
+          }
+        }
+      }
+    }
+
+    if (!matchedTrack) return;
+
+    const trackChanged = !state.currentTrack || state.currentTrack.id !== matchedTrack.id;
+    const queueIdxChanged = matchedQueueIdx >= 0 && matchedQueueIdx !== state.queueIndex;
+    const winIdxChanged = matchedWinIdx >= 0 && matchedWinIdx !== state.ytWindowIndex;
+
+    if (matchedWinIdx >= 0) state.ytWindowIndex = matchedWinIdx;
+    if (matchedQueueIdx >= 0) state.queueIndex = matchedQueueIdx;
+    state.usingBackup = matchedUseBackup;
+
+    if (trackChanged || queueIdxChanged || winIdxChanged) {
+      state.currentTrack = matchedTrack;
+      if (trackChanged) {
+        recordRecent(matchedTrack.id);
+        savePrefs();
+      }
+      updateTrackMetaUI(matchedTrack);
+      highlightActiveTrackRows();
+      renderSidebarPlaylists();
+      updateMediaSession(state.isPlaying);
+
+      // Immediately refresh duration display for the new track
+      const dur = getDurationSafe();
+      $('dp-time-dur').textContent = formatDuration(dur);
+      $('np-time-dur').textContent = formatDuration(dur);
+
+      // If playlist exceeds 100 tracks and we reached the sliding window edge, re-center seamlessly
+      if (
+        trackChanged &&
+        state.queue.length > YT_WINDOW_MAX &&
+        !state.ytNativeShuffle &&
+        !state.isRecentering &&
+        matchedWinIdx >= 0 &&
+        (matchedWinIdx <= 1 || matchedWinIdx >= state.ytWindow.length - 2)
+      ) {
+        state.isRecentering = true;
+        const curSec = getCurrentTimeSafe();
+        loadQueueWindow(state.queueIndex, curSec > 1 ? curSec : 0, state.isPlaying);
+        setTimeout(() => { state.isRecentering = false; }, 1800);
+      }
     }
   }
 
@@ -390,10 +606,32 @@
     const YTState = window.YT?.PlayerState;
     if (!YTState) return;
 
+    // Handle "stop at end of track" sleep timer even if YouTube already auto-cued next track
+    if (state.sleepStopPending && (event.data === YTState.PLAYING || event.data === YTState.BUFFERING)) {
+      state.sleepStopPending = false;
+      try { state.ytPlayer?.pauseVideo(); } catch {}
+      state.isPlaying = false;
+      updatePlayStateUI();
+      updateMediaSession(false);
+      return;
+    }
+
+    // Always sync active track metadata with YouTube's actual video_id on state transitions
+    if (
+      event.data === YTState.PLAYING ||
+      event.data === YTState.BUFFERING ||
+      event.data === YTState.PAUSED ||
+      event.data === YTState.CUED ||
+      event.data === YTState.UNSTARTED
+    ) {
+      syncTrackFromYouTubePlayer(event.data);
+    }
+
     if (event.data === YTState.PLAYING) {
       clearStuckWatchdog();
       state.consecutiveErrors = 0;
       state.isPlaying = true;
+      try { state.ytPlayer?.setLoop(true); } catch {}
       updatePlayStateUI();
       updateMediaSession(true);
     } else if (event.data === YTState.PAUSED) {
@@ -401,36 +639,45 @@
       state.isPlaying = false;
       updatePlayStateUI();
       updateMediaSession(false);
-    } else if (event.data === YTState.BUFFERING) {
-      // keep playing visual feel
     } else if (event.data === YTState.ENDED) {
       clearStuckWatchdog();
       if (state.sleepMode === 'track_end') {
         clearSleepTimer();
+        state.sleepStopPending = true;
+        try { state.ytPlayer?.pauseVideo(); } catch {}
         state.isPlaying = false;
         updatePlayStateUI();
+        updateMediaSession(false);
         showToast('Uyku zamanlayıcısı: Şarkı bitti, oynatma durduruldu.');
         return;
       }
       if (state.repeatMode === 'one' && state.ytPlayer) {
-        state.ytPlayer.seekTo(0, true);
-        state.ytPlayer.playVideo();
-      } else {
-        playNext(true);
+        try {
+          if (state.ytWindowIndex >= 0 && typeof state.ytPlayer.playVideoAt === 'function') {
+            state.ytPlayer.playVideoAt(state.ytWindowIndex);
+          } else {
+            state.ytPlayer.seekTo(0, true);
+            state.ytPlayer.playVideo();
+          }
+        } catch {}
       }
+      // Otherwise let YouTube's native playlist seamlessly auto-advance to the next track
+      // (keeps background / lock-screen playback alive; syncTrackFromYouTubePlayer updates UI).
     }
   }
 
   function onYTError(event) {
     clearStuckWatchdog();
+    syncTrackFromYouTubePlayer();
     console.warn('YouTube Player Hatası:', event?.data, 'Track:', state.currentTrack?.title);
     const track = state.currentTrack;
     if (!track) return;
 
-    // Step 1: Failover to backup YouTube ID if not yet tried
+    // Step 1: Failover to backup YouTube ID inside the playlist window if not yet tried
     if (!state.usingBackup && track.backupYoutubeId && track.backupYoutubeId !== track.youtubeId) {
+      state.backupOverrideIds.add(track.id);
       showToast('Yedek kaynağa geçiliyor...');
-      loadTrackIntoYouTube(track, true);
+      loadQueueWindow(state.queueIndex, 0, true);
       return;
     }
 
@@ -475,6 +722,7 @@
         ],
       });
       navigator.mediaSession.playbackState = isPlayingNow ? 'playing' : 'paused';
+      registerMediaSessionHandlers();
     } catch (err) {
       console.warn('MediaSession metadata hatası:', err);
     }
@@ -557,6 +805,7 @@
 
   function playTrackAtQueueIndex(index, resetErrors = true) {
     if (index < 0 || index >= state.queue.length) return;
+    state.sleepStopPending = false;
     state.queueIndex = index;
     const track = state.queue[index];
     state.currentTrack = track;
@@ -568,7 +817,7 @@
     updateTrackMetaUI(track);
     updatePlayStateUI();
     updateMediaSession(true);
-    loadTrackIntoYouTube(track, false);
+    loadQueueWindow(index, 0, true);
     highlightActiveTrackRows();
     renderSidebarPlaylists();
   }
@@ -582,8 +831,14 @@
       return;
     }
 
-    if (!state.ytReady || !state.ytPlayer) {
-      loadTrackIntoYouTube(state.currentTrack, state.usingBackup);
+    state.sleepStopPending = false;
+
+    // First play after page reload (restored track wasn't loaded into YT playlist yet)
+    if (!state.ytReady || !state.ytPlayer || !state.ytLoaded) {
+      state.isPlaying = true;
+      updatePlayStateUI();
+      updateMediaSession(true);
+      loadQueueWindow(Math.max(0, state.queueIndex), 0, true);
       return;
     }
 
@@ -599,35 +854,103 @@
       updatePlayStateUI();
       updateMediaSession(state.isPlaying);
     } catch {
-      loadTrackIntoYouTube(state.currentTrack, state.usingBackup);
+      loadQueueWindow(Math.max(0, state.queueIndex), 0, true);
     }
   }
 
   function playNext(autoAdvance = false, fromError = false) {
     if (!state.queue.length) return;
-    let nextIdx = state.queueIndex + 1;
-    if (nextIdx >= state.queue.length) {
-      if (state.repeatMode === 'all' || !autoAdvance) {
-        nextIdx = 0;
-      } else {
-        state.isPlaying = false;
+    state.sleepStopPending = false;
+    if (!fromError) state.consecutiveErrors = 0;
+
+    if (state.ytReady && state.ytPlayer && state.ytLoaded) {
+      // When YouTube's native shuffle is active, let YouTube pick the next shuffled video directly
+      if (state.ytNativeShuffle && typeof state.ytPlayer.nextVideo === 'function') {
+        state.ytPlayer.nextVideo();
+        return;
+      }
+
+      const nextWinIdx = state.ytWindowIndex + 1;
+      const safeInsideWindow =
+        state.queue.length <= YT_WINDOW_MAX
+          ? nextWinIdx < state.ytWindow.length
+          : nextWinIdx < state.ytWindow.length - 1;
+
+      if (safeInsideWindow && state.ytWindow[nextWinIdx] && typeof state.ytPlayer.nextVideo === 'function') {
+        const nextEntry = state.ytWindow[nextWinIdx];
+        state.ytWindowIndex = nextWinIdx;
+        state.queueIndex = nextEntry.queueIndex;
+        state.currentTrack = nextEntry.track;
+        state.usingBackup = nextEntry.useBackup;
+        state.isPlaying = true;
+        state.expectedVideoId = nextEntry.videoId;
+        state.expectedUntil = Date.now() + 2600;
+
+        recordRecent(nextEntry.track.id);
+        savePrefs();
+        updateTrackMetaUI(nextEntry.track);
         updatePlayStateUI();
+        updateMediaSession(true);
+        highlightActiveTrackRows();
+        renderSidebarPlaylists();
+        state.ytPlayer.nextVideo();
+        startStuckWatchdog(nextEntry.track, nextEntry.useBackup);
         return;
       }
     }
+
+    const nextIdx = (state.queueIndex + 1) % state.queue.length;
     playTrackAtQueueIndex(nextIdx, !fromError);
   }
 
   function playPrev() {
     if (!state.queue.length) return;
+    state.sleepStopPending = false;
     const currentSec = getCurrentTimeSafe();
     if (currentSec > 3 && state.ytPlayer?.seekTo) {
       state.ytPlayer.seekTo(0, true);
       return;
     }
-    let prevIdx = state.queueIndex - 1;
-    if (prevIdx < 0) prevIdx = state.queue.length - 1;
-    playTrackAtQueueIndex(prevIdx);
+
+    state.consecutiveErrors = 0;
+
+    if (state.ytReady && state.ytPlayer && state.ytLoaded) {
+      if (state.ytNativeShuffle && typeof state.ytPlayer.previousVideo === 'function') {
+        state.ytPlayer.previousVideo();
+        return;
+      }
+
+      const prevWinIdx = state.ytWindowIndex - 1;
+      const safeInsideWindow =
+        state.queue.length <= YT_WINDOW_MAX
+          ? prevWinIdx >= 0
+          : prevWinIdx >= 1;
+
+      if (safeInsideWindow && state.ytWindow[prevWinIdx] && typeof state.ytPlayer.previousVideo === 'function') {
+        const prevEntry = state.ytWindow[prevWinIdx];
+        state.ytWindowIndex = prevWinIdx;
+        state.queueIndex = prevEntry.queueIndex;
+        state.currentTrack = prevEntry.track;
+        state.usingBackup = prevEntry.useBackup;
+        state.isPlaying = true;
+        state.expectedVideoId = prevEntry.videoId;
+        state.expectedUntil = Date.now() + 2600;
+
+        recordRecent(prevEntry.track.id);
+        savePrefs();
+        updateTrackMetaUI(prevEntry.track);
+        updatePlayStateUI();
+        updateMediaSession(true);
+        highlightActiveTrackRows();
+        renderSidebarPlaylists();
+        state.ytPlayer.previousVideo();
+        startStuckWatchdog(prevEntry.track, prevEntry.useBackup);
+        return;
+      }
+    }
+
+    const prevIdx = (state.queueIndex - 1 + state.queue.length) % state.queue.length;
+    playTrackAtQueueIndex(prevIdx, true);
   }
 
   function seekBy(deltaSec) {
@@ -638,8 +961,14 @@
     state.ytPlayer.seekTo(target, true);
   }
 
+  /**
+   * Toggles Shuffle and synchronizes YouTube's background playlist order WITHOUT
+   * interrupting the currently playing song (uses player.setShuffle whenever possible
+   * so audio never stutters; only reloads at currentTime if un-shuffling a pre-shuffled window).
+   */
   function toggleShuffle() {
     state.shuffle = !state.shuffle;
+
     if (state.queue.length > 1 && state.currentTrack) {
       if (state.shuffle) {
         state.queue = shuffleArray(state.originalQueue.length ? state.originalQueue : state.queue, state.currentTrack);
@@ -649,10 +978,81 @@
         const idx = state.queue.findIndex((t) => t.id === state.currentTrack.id);
         state.queueIndex = idx >= 0 ? idx : 0;
       }
+
+      if (state.ytReady && state.ytPlayer && state.ytLoaded) {
+        if (!state.isPlaying) {
+          // Paused: cue the new queue order silently at the exact current second
+          loadQueueWindow(state.queueIndex, getCurrentTimeSafe(), false);
+        } else if (state.shuffle) {
+          // Playing + Shuffle ON: use YouTube native setShuffle(true) — ZERO audio cut!
+          try {
+            state.ytPlayer.setShuffle(true);
+            state.ytPlayer.setLoop(true);
+            state.ytNativeShuffle = true;
+            // Best-effort sync of in-app queue order to YouTube's shuffled playlist order
+            setTimeout(() => syncQueueOrderFromYouTube(), 250);
+          } catch {
+            loadQueueWindow(state.queueIndex, getCurrentTimeSafe(), true);
+          }
+        } else {
+          // Playing + Shuffle OFF
+          if (!state.ytWindowShuffled) {
+            // Window was originally sequential: turning off native setShuffle restores exact order with ZERO audio cut!
+            try {
+              state.ytPlayer.setShuffle(false);
+              state.ytPlayer.setLoop(true);
+              state.ytNativeShuffle = false;
+            } catch {
+              loadQueueWindow(state.queueIndex, getCurrentTimeSafe(), true);
+            }
+          } else {
+            // Window was originally pre-shuffled (e.g. started from "Karışık Çal"): reload sequential window at exact currentSec
+            loadQueueWindow(state.queueIndex, getCurrentTimeSafe(), true);
+          }
+        }
+      }
     }
+
     savePrefs();
     updateShuffleRepeatUI();
     showToast(state.shuffle ? 'Karışık çalma açık' : 'Karışık çalma kapalı');
+  }
+
+  function syncQueueOrderFromYouTube() {
+    if (!state.ytPlayer || typeof state.ytPlayer.getPlaylist !== 'function' || !state.ytNativeShuffle) return;
+    try {
+      const ytList = state.ytPlayer.getPlaylist();
+      const ytIdx = state.ytPlayer.getPlaylistIndex?.();
+      if (!Array.isArray(ytList) || !ytList.length) return;
+
+      // Map YouTube's shuffled video IDs back to our ytWindow entries
+      const byVid = new Map();
+      for (const entry of state.ytWindow) {
+        if (!byVid.has(entry.videoId)) byVid.set(entry.videoId, entry);
+      }
+      const reorderedTracks = [];
+      const seenTrackIds = new Set();
+      for (const vid of ytList) {
+        const entry = byVid.get(vid);
+        if (entry && !seenTrackIds.has(entry.track.id)) {
+          seenTrackIds.add(entry.track.id);
+          reorderedTracks.push(entry.track);
+        }
+      }
+      // Append any tracks outside the 100-item window so no song is lost from the queue
+      for (const t of state.originalQueue) {
+        if (!seenTrackIds.has(t.id)) {
+          seenTrackIds.add(t.id);
+          reorderedTracks.push(t);
+        }
+      }
+      if (reorderedTracks.length && state.currentTrack) {
+        state.queue = reorderedTracks;
+        const curIdx = state.queue.findIndex((t) => t.id === state.currentTrack.id);
+        state.queueIndex = curIdx >= 0 ? curIdx : 0;
+        if (Number.isInteger(ytIdx) && ytIdx >= 0) state.ytWindowIndex = ytIdx;
+      }
+    } catch {}
   }
 
   function cycleRepeat() {
@@ -675,8 +1075,13 @@
       return;
     }
     const nextBackup = !state.usingBackup;
+    if (nextBackup) {
+      state.backupOverrideIds.add(state.currentTrack.id);
+    } else {
+      state.backupOverrideIds.delete(state.currentTrack.id);
+    }
     showToast(nextBackup ? 'Yedek YouTube kaynağına geçildi' : 'Ana YouTube kaynağına dönüldü');
-    loadTrackIntoYouTube(state.currentTrack, nextBackup);
+    loadQueueWindow(Math.max(0, state.queueIndex), 0, true);
   }
 
   function getCurrentTimeSafe() {
@@ -856,6 +1261,7 @@
 
   function tickProgress() {
     updateSleepTimerUI();
+    syncTrackFromYouTubePlayer();
     if (!state.currentTrack || state.isSeeking) return;
 
     const cur = getCurrentTimeSafe();
@@ -2046,17 +2452,21 @@
           playFromList([track], 0, '__queue__', 'Sıradaki');
         } else {
           state.queue.splice(state.queueIndex + 1, 0, track);
+          if (state.ytLoaded && !state.isPlaying) {
+            loadQueueWindow(state.queueIndex, getCurrentTimeSafe(), false);
+          }
           showToast('Sıradakine eklendi');
         }
         closeAllModals();
       } else if (act === 'play-backup') {
+        state.backupOverrideIds.add(track.id);
         if (!state.currentTrack || state.currentTrack.id !== track.id) {
           state.currentTrack = track;
           state.queue = [track];
           state.queueIndex = 0;
           updateTrackMetaUI(track);
         }
-        loadTrackIntoYouTube(track, true);
+        loadQueueWindow(Math.max(0, state.queueIndex), 0, true);
         showToast('Yedek kaynaktan çalınıyor...');
         closeAllModals();
       } else if (act === 'new-pl-with-track') {
@@ -2077,6 +2487,13 @@
         renderCurrentView();
         showToast('Şarkı listeden kaldırıldı');
         closeAllModals();
+      }
+    });
+
+    // Sync immediately when returning from locked screen / background tab
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        syncTrackFromYouTubePlayer();
       }
     });
 
@@ -2121,7 +2538,10 @@
 
     // Register Service Worker (relative path for GitHub Pages subpath safety)
     if ('serviceWorker' in navigator && window.location.protocol.startsWith('http')) {
-      navigator.serviceWorker.register('./sw.js').catch(() => {});
+      navigator.serviceWorker
+        .register('./sw.js?v=2')
+        .then((reg) => reg.update().catch(() => {}))
+        .catch(() => {});
     }
 
     // Load bundled playlists.json
